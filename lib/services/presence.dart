@@ -228,14 +228,13 @@ class Peers with WidgetsBindingObserver {
     changed.value++;
   }
 
-  /// How far a message sent at [sentAt] got with everyone else in the chat:
-  /// the least of them, as in group chats a message is read when all have read it.
+  /// How far a message sent at [sentAt] got with everyone else in the chat. Two
+  /// ticks once it is saved: it waits in their account, there whenever they open
+  /// Mirsal, even with Mirsal closed. Blue once all of them read it (in a group,
+  /// a message is read when everyone has read it).
   static Receipt receipt(DateTime sentAt, Iterable<({DateTime? delivered, DateTime? read})> others) {
     if (others.isEmpty) return Receipt.sent;
-    bool all(DateTime? Function(({DateTime? delivered, DateTime? read})) f) =>
-        others.every((o) => f(o) != null && !f(o)!.isBefore(sentAt));
-    if (!hideRead && all((o) => o.read)) return Receipt.read;
-    if (all((o) => o.delivered) || all((o) => o.read)) return Receipt.delivered;
-    return Receipt.sent;
+    final all = others.every((o) => o.read != null && !o.read!.isBefore(sentAt));
+    return !hideRead && all ? Receipt.read : Receipt.delivered;
   }
 }

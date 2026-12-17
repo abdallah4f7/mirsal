@@ -29,18 +29,18 @@ void main() {
     }
   });
 
-  test('ticks: sent, then on their phone, then read by everyone', () {
+  test('ticks: two once saved, even with their Mirsal closed; blue once everyone read', () {
     final at = DateTime.utc(2026, 11, 30, 12);
     final before = at.subtract(const Duration(minutes: 1));
     final after = at.add(const Duration(minutes: 1));
     expect(Peers.receipt(at, []), Receipt.sent);
-    expect(Peers.receipt(at, [(delivered: before, read: before)]), Receipt.sent);
+    expect(Peers.receipt(at, [(delivered: before, read: before)]), Receipt.delivered);
     expect(Peers.receipt(at, [(delivered: after, read: before)]), Receipt.delivered);
     expect(Peers.receipt(at, [(delivered: after, read: after)]), Receipt.read);
     expect(Peers.receipt(at, [(delivered: at, read: at)]), Receipt.read);
     // A group: read only once all have read it.
     expect(Peers.receipt(at, [(delivered: after, read: after), (delivered: after, read: null)]), Receipt.delivered);
-    expect(Peers.receipt(at, [(delivered: after, read: after), (delivered: null, read: null)]), Receipt.sent);
+    expect(Peers.receipt(at, [(delivered: after, read: after), (delivered: null, read: null)]), Receipt.delivered);
     // Hiding my own read ticks hides everyone's from me too.
     Peers.hideRead = true;
     expect(Peers.receipt(at, [(delivered: after, read: after)]), Receipt.delivered);
