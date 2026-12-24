@@ -170,11 +170,14 @@ class _GroupInfoPageState extends State<GroupInfoPage> {
                   title: Text(l.t('makeOwner')),
                   onTap: () => Navigator.pop(c, 'owner'),
                 ),
-              ListTile(
-                leading: Icon(sends ? Icons.speaker_notes_off_outlined : Icons.chat_outlined),
-                title: Text(l.t(sends ? 'stopSending' : 'allowSending')),
-                onTap: () => Navigator.pop(c, 'send'),
-              ),
+              // In a channel only owners send: a member can't be let in, only someone
+              // who was stopped can be given back what they'd have anyway.
+              if (sends || (_rules?.usual(m.id) ?? false))
+                ListTile(
+                  leading: Icon(sends ? Icons.speaker_notes_off_outlined : Icons.chat_outlined),
+                  title: Text(l.t(sends ? 'stopSending' : 'allowSending')),
+                  onTap: () => Navigator.pop(c, 'send'),
+                ),
               if (_isMainOwner)
                 ListTile(
                   leading: const Icon(Icons.swap_horiz_rounded),

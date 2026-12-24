@@ -74,39 +74,54 @@ void main() {
     expect(taps, ['select']);
   });
 
-  testWidgets('picked photos wait for send, with words', (t) async {
-    MediaToSend? sent;
+  testWidgets('picked photos wait over the typing box, each with a ✕', (t) async {
     final files = [
       for (final n in ['a.jpg', 'b.mp4', 'c.jpg']) XFile.fromData(Uint8List(0), name: n, path: n),
     ];
+    var added = 0;
     await t.pumpWidget(
       app(
-        Builder(
-          builder: (c) => Scaffold(
-            body: TextButton(
-              onPressed: () async => sent = await Navigator.of(c).push<MediaToSend>(
-                MaterialPageRoute(
-                  builder: (_) => MediaSendPage(files: files, picker: ImagePicker()),
-                ),
-              ),
-              child: const Text('go'),
-            ),
+        Scaffold(
+          body: StatefulBuilder(
+            builder: (c, set) =>
+                AttachTray(files: files, onRemove: (i) => set(() => files.removeAt(i)), onAdd: () => added++),
           ),
         ),
       ),
     );
-    await t.tap(find.text('go'));
-    await t.pumpAndSettle();
-    expect(find.text('الصور والفيديو · 3'), findsOneWidget);
-    await t.tap(find.byIcon(Icons.close).first);
+    expect(find.byType(MediaThumb), findsNWidgets(3));
+    await t.tap(find.byIcon(Icons.close_rounded).first);
     await t.pump();
-    expect(find.text('الصور والفيديو · 2'), findsOneWidget);
-    expect(sent, isNull); // nothing went by itself
-    await t.enterText(find.byType(TextField), 'صور الطلعة');
-    await t.tap(find.byIcon(Icons.send_rounded));
-    await t.pumpAndSettle();
-    expect(sent?.files.map((f) => f.name), ['b.mp4', 'c.jpg']);
-    expect(sent?.caption, 'صور الطلعة');
-    expect(isVideoFile(sent!.files.first), isTrue);
+    expect(files.map((f) => f.name), ['b.mp4', 'c.jpg']);
+    expect(find.byType(MediaThumb), findsNWidgets(2));
+    await t.tap(find.byIcon(Icons.add_photo_alternate_outlined));
+    expect(added, 1);
+    expect(isVideoFile(files.first), isTrue);
+  });
+
+  test('photos sent together become one album; others stay apart', () {
+    var n = 0;
+    Message m(String type, {String from = 'me', String? album}) => Message(
+      id: '${n++}',
+      conversationId: 'c',
+      senderId: from,
+      type: type,
+      content: null,
+      mediaUrl: 'u',
+      meta: {'album': ?album},
+      createdAt: DateTime(2026),
+    );
+    // Newest first, as the chat list has them.
+    final items = albums([
+      m('text'),
+      m('image', album: 'x'),
+      m('video', album: 'x'),
+      m('image', album: 'x'),
+      m('image', album: 'y'),
+      m('image', from: 'them', album: 'y'),
+      m('image'),
+      m('image'),
+    ]);
+    expect(items.map((g) => g.length), [1, 3, 1, 1, 1, 1]);
   });
 }

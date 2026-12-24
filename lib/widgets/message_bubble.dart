@@ -76,7 +76,12 @@ class MessageBubble extends StatelessWidget {
     this.onSelect,
     this.selecting = false,
     this.selected = false,
+    this.album,
   });
+
+  /// Photos and videos sent together, oldest first, shown as one grid in this
+  /// bubble ([message] is the newest of them).
+  final List<Message>? album;
 
   final Message message;
 
@@ -291,6 +296,7 @@ class MessageBubble extends StatelessWidget {
     );
 
     Widget body = switch (message.type) {
+      _ when album != null => _AlbumContent(messages: album!, maxWidth: maxW),
       'image' => _ImageContent(message: message, maxWidth: maxW),
       'video' => _VideoContent(message: message),
       'voice' => _VoiceContent(message: message, color: fg),
@@ -718,6 +724,108 @@ class _ImageContent extends StatelessWidget {
       ),
     );
   }
+}
+
+/// Several photos and videos sent at once, as one grid: two side by side, four in
+/// two rows, otherwise rows of three.
+class _AlbumContent extends StatelessWidget {
+  const _AlbumContent({required this.messages, required this.maxWidth});
+
+  final List<Message> messages;
+  final double maxWidth;
+
+  static const _width = 264.0;
+  static const _gap = 3.0;
+
+  @override
+  Widget build(BuildContext context) {
+    final n = messages.length;
+    final cols = n == 2 || n == 4 ? 2 : 3;
+    final width = maxWidth < _width ? maxWidth : _width;
+    final side = (width - _gap * (cols - 1)) / cols;
+    return ClipRRect(
+      borderRadius: BorderRadius.circular(15),
+      child: SizedBox(
+        width: width,
+        child: Wrap(
+          spacing: _gap,
+          runSpacing: _gap,
+          children: [
+            for (final m in messages)
+              SizedBox(
+                width: side,
+                height: side,
+                child: _AlbumTile(message: m),
+              ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class _AlbumTile extends StatelessWidget {
+  const _AlbumTile({required this.message});
+
+  final Message message;
+
+  @override
+  Widget build(BuildContext context) {
+    final url = message.mediaUrl;
+    if (url == null) return const ColoredBox(color: Colors.black12);
+    if (message.type == 'video') {
+      return GestureDetector(
+        onTap: () => Navigator.of(context).push(MaterialPageRoute(builder: (_) => VideoPlayerPage(url: url))),
+        child: const DecoratedBox(
+          decoration: BoxDecoration(
+            gradient: LinearGradient(
+              colors: [Color(0xFF232A47), Color(0xFF0E1222)],
+              begin: Alignment.topLeft,
+              end: Alignment.bottomRight,
+            ),
+          ),
+          child: Center(child: Icon(Icons.play_circle_fill_rounded, color: Colors.white, size: 40)),
+        ),
+      );
+    }
+    return GestureDetector(
+      onTap: () => Navigator.of(context).push(
+        MaterialPageRoute(
+          builder: (_) => ImageViewerPage(url: url, tag: message.id),
+        ),
+      ),
+      child: Hero(
+        tag: message.id,
+        child: CachedNetworkImage(
+          imageUrl: url,
+          fit: BoxFit.cover,
+          memCacheWidth: 300,
+          placeholder: (_, _) => Container(color: Colors.black12),
+        ),
+      ),
+    );
+  }
+}
+
+/// Messages newest first, with each album's photos and videos together in one
+/// item (newest first inside too); every other message is an item by itself.
+List<List<Message>> albums(List<Message> newestFirst) {
+  final out = <List<Message>>[];
+  for (final m in newestFirst) {
+    final id = m.meta['album'];
+    final last = out.isEmpty ? null : out.last;
+    if (id != null &&
+        (m.type == 'image' || m.type == 'video') &&
+        last != null &&
+        last.first.senderId == m.senderId &&
+        last.first.meta['album'] == id &&
+        (last.first.type == 'image' || last.first.type == 'video')) {
+      last.add(m);
+    } else {
+      out.add([m]);
+    }
+  }
+  return out;
 }
 
 class _VideoContent extends StatelessWidget {

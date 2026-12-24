@@ -152,6 +152,39 @@ class _ChatPageState extends State<ChatPage> {
   /// The emoji panel is open in place of the keyboard.
   bool _emojis = false;
   final _picker = ImagePicker();
+
+  /// Photos and videos waiting over the typing box for Send.
+  final List<XFile> _attached = [];
+
+  void _attachFiles(Iterable<XFile> xs) {
+    final have = _attached.map((x) => x.path).toSet();
+    setState(() => _attached.addAll(xs.where((x) => have.add(x.path)).take(mostAttached - _attached.length)));
+    _focus.requestFocus();
+  }
+
+  Future<void> _addMedia() async {
+    final xs = await _picker.pickMultipleMedia(imageQuality: 80, maxWidth: 1920, maxHeight: 1920);
+    if (xs.isNotEmpty && mounted) _attachFiles(xs);
+  }
+
+  /// Sends what's waiting over the typing box, one after another so they arrive
+  /// in order, all marked as one album; then the words, if any.
+  Future<void> _sendAttached(String words) async {
+    final files = List.of(_attached);
+    setState(_attached.clear);
+    final reply = _takeReply();
+    final album = files.length > 1 ? '${DateTime.now().microsecondsSinceEpoch}-${files.length}' : null;
+    for (final (i, x) in files.indexed) {
+      final meta = <String, dynamic>{if (i == 0) ...reply, 'album': ?album};
+      await (isVideoFile(x) ? _sendVideo(x, meta) : _sendImage(x, meta));
+    }
+    if (words.isNotEmpty) {
+      await Api.sendText(widget.conversationId, words).catchError((Object e) {
+        if (mounted) showError(context, e);
+      });
+    }
+  }
+
   final _recorder = AudioRecorder();
   Map<String, Profile> _members = {};
   bool _isOwner = false; // the group's owner deletes anyone's messages
@@ -640,6 +673,12 @@ class _ChatPageState extends State<ChatPage> {
 
   void _sendText() {
     final t = _text.encoded.trim();
+    if (_attached.isNotEmpty && _editing == null) {
+      _text.clear();
+      _sayTyping(stop: true);
+      _sendAttached(t);
+      return;
+    }
     if (t.isEmpty) return;
     _text.clear();
     final editing = _editing;
@@ -753,31 +792,13 @@ class _ChatPageState extends State<ChatPage> {
     );
     switch (choice) {
       case 'gallery':
-        final xs = await _picker.pickMultipleMedia(imageQuality: 80, maxWidth: 1920, maxHeight: 1920);
-        if (xs.isEmpty || !mounted) return;
-        // Nothing goes until it is looked over: some taken out, more added, words written.
-        final picked = await Navigator.of(context).push<MediaToSend>(
-          MaterialPageRoute(
-            builder: (_) => MediaSendPage(files: xs, picker: _picker),
-          ),
-        );
-        if (picked == null) return;
-        final reply = _takeReply();
-        for (final (i, x) in picked.files.indexed) {
-          final r = i == 0 ? reply : const <String, dynamic>{};
-          await (isVideoFile(x) ? _sendVideo(x, r) : _sendImage(x, r));
-        }
-        if (picked.caption.isNotEmpty) {
-          await Api.sendText(widget.conversationId, picked.caption).catchError((Object e) {
-            if (mounted) showError(context, e);
-          });
-        }
+        await _addMedia();
       case 'camera':
         final x = await _picker.pickImage(source: ImageSource.camera, imageQuality: 80, maxWidth: 1920);
-        if (x != null) await _sendImage(x, _takeReply());
+        if (x != null) _attachFiles([x]);
       case 'recordVideo':
         final x = await _picker.pickVideo(source: ImageSource.camera, maxDuration: const Duration(minutes: 3));
-        if (x != null) await _sendVideo(x, _takeReply());
+        if (x != null) _attachFiles([x]);
       case 'file':
         final files = await FilePicker.pickFiles();
         if (files.isEmpty) return;
@@ -1052,13 +1073,15 @@ class _ChatPageState extends State<ChatPage> {
                                 .where((e) => e.key != myId)
                                 .map((e) => e.value)
                                 .toList();
+                            final items = albums(msgs);
                             return ListView.builder(
                               reverse: true,
                               padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
-                              itemCount: msgs.length,
+                              itemCount: items.length,
                               itemBuilder: (context, i) {
-                                final m = msgs[i];
-                                final older = i + 1 < msgs.length ? msgs[i + 1] : null;
+                                final group = items[i];
+                                final m = group.first;
+                                final older = i + 1 < items.length ? items[i + 1].first : null;
                                 final newDay = older == null || !DateUtils.isSameDay(older.createdAt, m.createdAt);
                                 final sameSender = !newDay && older.senderId == m.senderId;
                                 final mine = m.senderId == myId;
@@ -1078,7 +1101,8 @@ class _ChatPageState extends State<ChatPage> {
                                         if (_editing != null) _cancelEdit();
                                       }),
                                       onEdit: _startEdit,
-                                      onDelete: _delete,
+                                      onDelete: group.length > 1 ? (_) => group.forEach(_delete) : _delete,
+                                      album: group.length > 1 ? group.reversed.toList() : null,
                                       canDeleteAny: _isOwner,
                                       onSenderTap: sender == null ? null : () => _openProfile(sender),
                                       onReact: (e) => _react(m, e, reactions[m.id] ?? const []),
@@ -1133,99 +1157,110 @@ class _ChatPageState extends State<ChatPage> {
                       onPause: _togglePause,
                       onDelete: _deleteRecording,
                     )
-                  : Padding(
-                      padding: const EdgeInsets.fromLTRB(6, 6, 6, 8),
-                      child: Row(
-                        crossAxisAlignment: CrossAxisAlignment.end,
-                        children: [
-                          if (!_recording) ...[
-                            IconButton(
-                              tooltip: l.t(_emojis ? 'keyboard' : 'emoji'),
-                              icon: Icon(_emojis ? Icons.keyboard_outlined : Icons.emoji_emotions_outlined),
-                              onPressed: _toggleEmojis,
-                            ),
-                            IconButton(
-                              tooltip: l.t('stickers'),
-                              icon: const Icon(Icons.sticky_note_2_outlined),
-                              onPressed: () => showStickerPanel(context, onPick: _sendSticker),
-                            ),
-                          ],
-                          Expanded(
-                            child: _recording
-                                ? _RecordingBar(elapsed: _recElapsed, cancelling: _cancelRecording)
-                                : TextField(
-                                    controller: _text,
-                                    focusNode: _focus,
-                                    minLines: 1,
-                                    maxLines: 6,
-                                    textCapitalization: TextCapitalization.sentences,
-                                    decoration: InputDecoration(
-                                      hintText: l.t('typeMessage'),
-                                      isDense: true,
-                                      suffixIcon: _text.text.isEmpty
-                                          ? IconButton(icon: const Icon(Icons.attach_file), onPressed: _attach)
-                                          : null,
-                                    ),
-                                  ),
+                  : Column(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        if (_attached.isNotEmpty && !_recording)
+                          AttachTray(
+                            files: _attached,
+                            onRemove: (i) => setState(() => _attached.removeAt(i)),
+                            onAdd: _addMedia,
                           ),
-                          const SizedBox(width: 6),
-                          _text.text.trim().isNotEmpty
-                              ? FloatingActionButton.small(
-                                  heroTag: null,
-                                  elevation: 0,
-                                  onPressed: _sendText,
-                                  child: Icon(_editing != null ? Icons.check_rounded : Icons.send_rounded),
-                                )
-                              : GestureDetector(
-                                  onTap: () => toast(context, l.t('holdToRecord')),
-                                  onLongPressStart: (_) => _startRecording(),
-                                  onLongPressMoveUpdate: (d) {
-                                    if (!_recording || _locked) return;
-                                    // Up onto the lock: keep recording without holding.
-                                    if (d.offsetFromOrigin.dy < -_lockDistance) {
-                                      HapticFeedback.mediumImpact();
-                                      setState(() {
-                                        _locked = true;
-                                        _cancelRecording = false;
-                                      });
-                                      return;
-                                    }
-                                    final cancel = d.offsetFromOrigin.dx.abs() > 90;
-                                    if (cancel != _cancelRecording) setState(() => _cancelRecording = cancel);
-                                  },
-                                  onLongPressEnd: (_) {
-                                    if (!_locked) _stopRecording();
-                                  },
-                                  child: Stack(
-                                    clipBehavior: Clip.none,
-                                    alignment: Alignment.bottomCenter,
-                                    children: [
-                                      if (_recording)
-                                        Positioned(
-                                          bottom: 64,
-                                          child: _LockHint(
-                                            color: scheme.surfaceContainerHighest,
-                                            fg: scheme.onSurfaceVariant,
-                                          ),
-                                        ),
-                                      AnimatedContainer(
-                                        duration: const Duration(milliseconds: 150),
-                                        width: _recording ? 56 : 40,
-                                        height: _recording ? 56 : 40,
-                                        decoration: BoxDecoration(
-                                          shape: BoxShape.circle,
-                                          color: _recording ? scheme.error : scheme.primaryContainer,
-                                        ),
-                                        child: Icon(
-                                          Icons.mic,
-                                          color: _recording ? scheme.onError : scheme.onPrimaryContainer,
+                        Padding(
+                          padding: const EdgeInsets.fromLTRB(6, 6, 6, 8),
+                          child: Row(
+                            crossAxisAlignment: CrossAxisAlignment.end,
+                            children: [
+                              if (!_recording) ...[
+                                IconButton(
+                                  tooltip: l.t(_emojis ? 'keyboard' : 'emoji'),
+                                  icon: Icon(_emojis ? Icons.keyboard_outlined : Icons.emoji_emotions_outlined),
+                                  onPressed: _toggleEmojis,
+                                ),
+                                IconButton(
+                                  tooltip: l.t('stickers'),
+                                  icon: const Icon(Icons.sticky_note_2_outlined),
+                                  onPressed: () => showStickerPanel(context, onPick: _sendSticker),
+                                ),
+                              ],
+                              Expanded(
+                                child: _recording
+                                    ? _RecordingBar(elapsed: _recElapsed, cancelling: _cancelRecording)
+                                    : TextField(
+                                        controller: _text,
+                                        focusNode: _focus,
+                                        minLines: 1,
+                                        maxLines: 6,
+                                        textCapitalization: TextCapitalization.sentences,
+                                        decoration: InputDecoration(
+                                          hintText: l.t('typeMessage'),
+                                          isDense: true,
+                                          suffixIcon: _text.text.isEmpty
+                                              ? IconButton(icon: const Icon(Icons.attach_file), onPressed: _attach)
+                                              : null,
                                         ),
                                       ),
-                                    ],
-                                  ),
-                                ),
-                        ],
-                      ),
+                              ),
+                              const SizedBox(width: 6),
+                              _text.text.trim().isNotEmpty || _attached.isNotEmpty
+                                  ? FloatingActionButton.small(
+                                      heroTag: null,
+                                      elevation: 0,
+                                      onPressed: _sendText,
+                                      child: Icon(_editing != null ? Icons.check_rounded : Icons.send_rounded),
+                                    )
+                                  : GestureDetector(
+                                      onTap: () => toast(context, l.t('holdToRecord')),
+                                      onLongPressStart: (_) => _startRecording(),
+                                      onLongPressMoveUpdate: (d) {
+                                        if (!_recording || _locked) return;
+                                        // Up onto the lock: keep recording without holding.
+                                        if (d.offsetFromOrigin.dy < -_lockDistance) {
+                                          HapticFeedback.mediumImpact();
+                                          setState(() {
+                                            _locked = true;
+                                            _cancelRecording = false;
+                                          });
+                                          return;
+                                        }
+                                        final cancel = d.offsetFromOrigin.dx.abs() > 90;
+                                        if (cancel != _cancelRecording) setState(() => _cancelRecording = cancel);
+                                      },
+                                      onLongPressEnd: (_) {
+                                        if (!_locked) _stopRecording();
+                                      },
+                                      child: Stack(
+                                        clipBehavior: Clip.none,
+                                        alignment: Alignment.bottomCenter,
+                                        children: [
+                                          if (_recording)
+                                            Positioned(
+                                              bottom: 64,
+                                              child: _LockHint(
+                                                color: scheme.surfaceContainerHighest,
+                                                fg: scheme.onSurfaceVariant,
+                                              ),
+                                            ),
+                                          AnimatedContainer(
+                                            duration: const Duration(milliseconds: 150),
+                                            width: _recording ? 56 : 40,
+                                            height: _recording ? 56 : 40,
+                                            decoration: BoxDecoration(
+                                              shape: BoxShape.circle,
+                                              color: _recording ? scheme.error : scheme.primaryContainer,
+                                            ),
+                                            child: Icon(
+                                              Icons.mic,
+                                              color: _recording ? scheme.onError : scheme.onPrimaryContainer,
+                                            ),
+                                          ),
+                                        ],
+                                      ),
+                                    ),
+                            ],
+                          ),
+                        ),
+                      ],
                     ),
             ),
             if (_emojis && _block == null && _canSend && !_recording)
