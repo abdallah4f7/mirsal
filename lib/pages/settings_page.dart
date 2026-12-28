@@ -478,6 +478,21 @@ class _SettingsPageState extends State<SettingsPage> {
               },
             ),
           ),
+          _header(l.t('calendar')),
+          Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
+            child: SegmentedButton<bool>(
+              segments: [
+                ButtonSegment(value: true, label: Text(l.t('hijri'))),
+                ButtonSegment(value: false, label: Text(l.t('gregorian'))),
+              ],
+              selected: {Settings.hijriNow},
+              onSelectionChanged: (s) async {
+                await Settings.setHijri(s.first);
+                if (mounted) setState(() {});
+              },
+            ),
+          ),
           _header(l.t('account')),
           for (final a in others)
             ListTile(

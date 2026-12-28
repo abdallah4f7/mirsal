@@ -293,6 +293,30 @@ class CallPeer {
   /// Browsers only play remote audio through an element; phones play it by themselves.
   final _audio = RTCVideoRenderer();
 
+  /// Only on this phone: their voice off, or louder or quieter (1 is as sent).
+  bool mutedForMe = false;
+  double volume = 1;
+  MediaStreamTrack? _voice;
+
+  Future<void> setHeard({bool? muted, double? volume}) async {
+    if (muted != null) mutedForMe = muted;
+    if (volume != null) this.volume = volume;
+    await _applyHeard();
+  }
+
+  Future<void> _applyHeard() async {
+    final t = _voice;
+    if (t == null) return;
+    try {
+      t.enabled = !mutedForMe;
+      if (kIsWeb) {
+        _audio.muted = mutedForMe;
+      } else {
+        await Helper.setVolume(volume, t);
+      }
+    } catch (_) {}
+  }
+
   RTCPeerConnection? _pc;
   RTCRtpSender? _videoSender;
   bool _remoteSet = false;
@@ -459,6 +483,8 @@ class CallSession extends ChangeNotifier {
     pc.onTrack = (e) async {
       if (e.track.kind != 'video') {
         if (kIsWeb && e.streams.isNotEmpty) p._audio.srcObject = e.streams.first;
+        p._voice = e.track;
+        await p._applyHeard(); // muted or turned down before, stays so
         return;
       }
       final stream = e.streams.isNotEmpty ? e.streams.first : await createLocalMediaStream('remote');

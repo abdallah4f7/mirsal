@@ -197,6 +197,7 @@ async function onMessage(uid: string, messageId: string) {
     .from('conversation_members')
     .select('user_id')
     .eq('conversation_id', m.conversation_id)
+    .eq('muted', false) // someone who muted this chat gets no notification for it
     .neq('user_id', uid);
   const sender = (await profile(uid))?.display_name ?? '';
   await sendTo(

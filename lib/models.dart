@@ -1,16 +1,20 @@
 class Profile {
-  Profile({required this.id, required this.username, required this.displayName, this.avatarUrl});
+  Profile({required this.id, required this.username, required this.displayName, this.avatarUrl, this.createdAt});
 
   final String id;
   final String username;
   final String displayName;
   final String? avatarUrl;
 
+  /// When the account was made (missing where only part of the profile was read).
+  final DateTime? createdAt;
+
   factory Profile.fromMap(Map<String, dynamic> m) => Profile(
     id: m['id'] as String,
     username: m['username'] as String? ?? '',
     displayName: m['display_name'] as String? ?? m['username'] as String? ?? '',
     avatarUrl: m['avatar_url'] as String?,
+    createdAt: m['created_at'] == null ? null : DateTime.parse(m['created_at'] as String).toLocal(),
   );
 }
 

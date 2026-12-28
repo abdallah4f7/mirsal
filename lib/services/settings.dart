@@ -2,6 +2,7 @@ import 'dart:convert';
 
 import 'package:flutter/material.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+import 'package:supabase_flutter/supabase_flutter.dart';
 
 /// A notification sound: one of Dardasha's own ([builtIn]) or one picked from
 /// the phone's sounds. Android fixes a channel's sound when it is created, so
@@ -102,6 +103,33 @@ class Settings {
   /// 'ar', 'en', or null to follow the phone.
   static final language = ValueNotifier<String?>(null);
 
+  /// Dates in Hijri (true) or Gregorian (false); null until chosen, see [hijriNow].
+  static final hijri = ValueNotifier<bool?>(null);
+
+  /// Accounts that start on Hijri before they choose: the family who asked for it.
+  static const _hijriFirst = {
+    'e087de98-5220-473c-b06c-607b62199dc5',
+    '171c2d73-b6cb-4cf5-ab40-4dee2ec39c49',
+    'c1b1664a-58ef-433a-a314-2243f20b304c',
+    '52ccde67-23d1-4f6a-a079-32ecd41b18f2',
+  };
+
+  static bool hijriFor(String? userId) => hijri.value ?? _hijriFirst.contains(userId);
+
+  /// For whoever is signed in now (nobody, in tests: Gregorian unless chosen).
+  static bool get hijriNow {
+    String? id;
+    try {
+      id = Supabase.instance.client.auth.currentUser?.id;
+    } catch (_) {}
+    return hijriFor(id);
+  }
+
+  static Future<void> setHijri(bool on) async {
+    hijri.value = on;
+    await _prefs?.setBool('hijri', on);
+  }
+
   static bool messages = true;
   static bool calls = true;
   static Tone tone = Tone.dardasha;
@@ -119,6 +147,7 @@ class Settings {
     if (fresh) await p.reload();
     theme.value = ThemeMode.values.asNameMap()[p.getString('theme')] ?? ThemeMode.system;
     language.value = p.getString('language');
+    hijri.value = p.getBool('hijri');
     messages = p.getBool('notify_messages') ?? true;
     calls = p.getBool('notify_calls') ?? true;
     tone = Tone.fromMap(_json(p.getString('tone')));

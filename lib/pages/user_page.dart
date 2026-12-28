@@ -28,6 +28,7 @@ class UserPage extends StatefulWidget {
 class _UserPageState extends State<UserPage> {
   Friendship? _friendship;
   Activity? _game;
+  DateTime? _joined;
   bool _loaded = false;
   bool _busy = false;
 
@@ -37,6 +38,12 @@ class _UserPageState extends State<UserPage> {
   void initState() {
     super.initState();
     _loadFriendship();
+    _joined = u.createdAt;
+    if (_joined == null) {
+      Api.profile(u.id).then((p) {
+        if (mounted && p?.createdAt != null) setState(() => _joined = p!.createdAt);
+      });
+    }
     Games.of([u.id]).then((g) {
       if (mounted) setState(() => _game = g[u.id]);
     });
@@ -157,6 +164,14 @@ class _UserPageState extends State<UserPage> {
               textAlign: TextAlign.center,
               textDirection: TextDirection.ltr,
               style: TextStyle(color: scheme.onSurfaceVariant),
+            ),
+          ],
+          if (_joined != null) ...[
+            const SizedBox(height: 6),
+            Text(
+              l.t('joined').replaceAll('{date}', formatDate(context, _joined!)),
+              textAlign: TextAlign.center,
+              style: TextStyle(color: scheme.onSurfaceVariant, fontSize: 13),
             ),
           ],
           if (_game != null) ...[

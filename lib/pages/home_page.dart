@@ -29,6 +29,10 @@ class HomePage extends StatefulWidget {
 
 class _HomePageState extends State<HomePage> {
   List<Conversation>? _convs;
+
+  /// My pin, mute and archive choices, by chat.
+  Map<String, ChatPrefs> _prefs = {};
+  bool _showArchived = false;
   Map<String, Profile> _peers = {};
   Profile? _me;
   int _requests = 0;
@@ -101,12 +105,13 @@ class _HomePageState extends State<HomePage> {
 
   Future<void> _load() async {
     try {
-      final (rows, peers, me, requests, openReports) = await (
+      final (rows, peers, me, requests, openReports, prefs) = await (
         db.from('conversations').select().order('last_message_at', ascending: false).then((r) => r),
         Api.dmPeers(),
         Api.profile(myId),
         Api.pendingRequestCount(),
         Api.openReportCount(),
+        Api.chatPrefs().catchError((Object _) => <String, ChatPrefs>{}),
       ).wait;
       if (!mounted) return;
       setState(() {
@@ -115,6 +120,7 @@ class _HomePageState extends State<HomePage> {
         _me = me;
         _requests = requests;
         _openReports = openReports;
+        _prefs = prefs;
       });
       // Whatever made the list change may be a new message: it reached this phone.
       Peers.markDelivered();
@@ -227,6 +233,126 @@ class _HomePageState extends State<HomePage> {
     );
   }
 
+  /// Pinned first (the newest pin on top), then the rest by their last message.
+  List<Conversation> _sorted(List<Conversation> all, {required bool archived}) {
+    final list = all.where((c) => (_prefs[c.id]?.archived ?? false) == archived).toList();
+    final pinned = list.where((c) => _prefs[c.id]?.pinnedAt != null).toList()
+      ..sort((a, b) => _prefs[b.id]!.pinnedAt!.compareTo(_prefs[a.id]!.pinnedAt!));
+    return [...pinned, ...list.where((c) => _prefs[c.id]?.pinnedAt == null)];
+  }
+
+  Future<void> _chatMenu(Conversation c) async {
+    final l = L.of(context);
+    final p = _prefs[c.id] ?? (pinnedAt: null, muted: false, archived: false);
+    final pick = await showModalBottomSheet<String>(
+      context: context,
+      showDragHandle: true,
+      builder: (s) => SafeArea(
+        child: Wrap(
+          children: [
+            ListTile(
+              leading: Icon(p.pinnedAt != null ? Icons.push_pin : Icons.push_pin_outlined),
+              title: Text(l.t(p.pinnedAt != null ? 'unpinChat' : 'pinChat')),
+              onTap: () => Navigator.pop(s, 'pin'),
+            ),
+            ListTile(
+              leading: Icon(p.muted ? Icons.notifications_active_outlined : Icons.notifications_off_outlined),
+              title: Text(l.t(p.muted ? 'unmuteChat' : 'muteChat')),
+              onTap: () => Navigator.pop(s, 'mute'),
+            ),
+            ListTile(
+              leading: Icon(p.archived ? Icons.unarchive_outlined : Icons.archive_outlined),
+              title: Text(l.t(p.archived ? 'unarchiveChat' : 'archiveChat')),
+              onTap: () => Navigator.pop(s, 'archive'),
+            ),
+          ],
+        ),
+      ),
+    );
+    if (pick == null) return;
+    // Shown at once; the server catches up.
+    final ChatPrefs next = switch (pick) {
+      'pin' => (pinnedAt: p.pinnedAt == null ? DateTime.now() : null, muted: p.muted, archived: p.archived),
+      'mute' => (pinnedAt: p.pinnedAt, muted: !p.muted, archived: p.archived),
+      _ => (pinnedAt: p.pinnedAt, muted: p.muted, archived: !p.archived),
+    };
+    setState(() => _prefs = {..._prefs, c.id: next});
+    try {
+      await Api.setChatPrefs(
+        c.id,
+        pin: pick == 'pin' ? next.pinnedAt != null : null,
+        mute: pick == 'mute' ? next.muted : null,
+        archive: pick == 'archive' ? next.archived : null,
+      );
+    } catch (e) {
+      if (!mounted) return;
+      setState(() => _prefs = {..._prefs, c.id: p});
+      showError(context, e);
+    }
+  }
+
+  Widget _chatTile(Conversation c) {
+    final l = L.of(context);
+    final peer = _peers[c.id];
+    final title = c.isGroup ? (c.name ?? '') : (peer?.displayName ?? '…');
+    final p = _prefs[c.id];
+    final faint = Theme.of(context).colorScheme.onSurfaceVariant;
+    return ListTile(
+      contentPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 4),
+      leading: OnlineDot(
+        online: !c.isGroup && _online.contains(peer?.id),
+        away: _away.contains(peer?.id),
+        child: Avatar(
+          name: title,
+          url: c.isGroup ? c.avatarUrl : peer?.avatarUrl,
+          radius: 26,
+          group: c.isGroup && c.avatarUrl == null,
+        ),
+      ),
+      title: Text.rich(
+        TextSpan(
+          text: title,
+          children: [
+            if (!c.isGroup && _games[peer?.id] != null)
+              TextSpan(
+                text: '  🎮 ${_games[peer?.id]!.game}',
+                style: TextStyle(
+                  fontSize: 12,
+                  fontWeight: FontWeight.normal,
+                  color: Theme.of(context).colorScheme.primary,
+                ),
+              ),
+          ],
+        ),
+        maxLines: 1,
+        overflow: TextOverflow.ellipsis,
+        style: const TextStyle(fontWeight: FontWeight.w600),
+      ),
+      subtitle: Text(
+        lastMessageLabel(l, c.lastMessageType, c.lastMessageText),
+        maxLines: 1,
+        overflow: TextOverflow.ellipsis,
+      ),
+      trailing: Column(
+        mainAxisAlignment: MainAxisAlignment.center,
+        crossAxisAlignment: CrossAxisAlignment.end,
+        children: [
+          Text(formatChatDate(context, c.lastMessageAt), style: Theme.of(context).textTheme.bodySmall),
+          const SizedBox(height: 4),
+          Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              if (p?.muted ?? false) Icon(Icons.notifications_off_outlined, size: 16, color: faint),
+              if (p?.pinnedAt != null) Icon(Icons.push_pin, size: 16, color: faint),
+            ],
+          ),
+        ],
+      ),
+      onTap: () => _open(c),
+      onLongPress: () => _chatMenu(c),
+    );
+  }
+
   Widget _statusStrip() => StatusStrip(
     me: _me,
     mineCount: _myStatuses,
@@ -306,55 +432,36 @@ class _HomePageState extends State<HomePage> {
                         Text(l.t('noChats'), textAlign: TextAlign.center, style: Theme.of(context).textTheme.bodyLarge),
                       ],
                     )
-                  : ListView.builder(
-                      itemCount: convs.length + 1,
-                      itemBuilder: (_, index) {
-                        if (index == 0) return _statusStrip();
-                        final i = index - 1;
-                        final c = convs[i];
-                        final peer = _peers[c.id];
-                        final title = c.isGroup ? (c.name ?? '') : (peer?.displayName ?? '…');
-                        return ListTile(
-                          contentPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 4),
-                          leading: OnlineDot(
-                            online: !c.isGroup && _online.contains(peer?.id),
-                            away: _away.contains(peer?.id),
-                            child: Avatar(
-                              name: title,
-                              url: c.isGroup ? c.avatarUrl : peer?.avatarUrl,
-                              radius: 26,
-                              group: c.isGroup && c.avatarUrl == null,
-                            ),
-                          ),
-                          title: Text.rich(
-                            TextSpan(
-                              text: title,
-                              children: [
-                                if (!c.isGroup && _games[peer?.id] != null)
-                                  TextSpan(
-                                    text: '  🎮 ${_games[peer?.id]!.game}',
-                                    style: TextStyle(
-                                      fontSize: 12,
-                                      fontWeight: FontWeight.normal,
-                                      color: Theme.of(context).colorScheme.primary,
-                                    ),
-                                  ),
-                              ],
-                            ),
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                            style: const TextStyle(fontWeight: FontWeight.w600),
-                          ),
-                          subtitle: Text(
-                            lastMessageLabel(l, c.lastMessageType, c.lastMessageText),
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                          ),
-                          trailing: Text(
-                            formatChatDate(context, c.lastMessageAt),
-                            style: Theme.of(context).textTheme.bodySmall,
-                          ),
-                          onTap: () => _open(c),
+                  : Builder(
+                      builder: (context) {
+                        final archivedCount = convs.where((c) => _prefs[c.id]?.archived ?? false).length;
+                        final shown = _sorted(convs, archived: _showArchived);
+                        return ListView.builder(
+                          itemCount: shown.length + 2,
+                          itemBuilder: (_, index) {
+                            if (index == 0) {
+                              return _showArchived
+                                  ? ListTile(
+                                      leading: const Icon(Icons.arrow_back),
+                                      title: Text(
+                                        l.t('archivedChats'),
+                                        style: const TextStyle(fontWeight: FontWeight.w600),
+                                      ),
+                                      onTap: () => setState(() => _showArchived = false),
+                                    )
+                                  : _statusStrip();
+                            }
+                            if (index == 1) {
+                              if (_showArchived || archivedCount == 0) return const SizedBox.shrink();
+                              return ListTile(
+                                leading: const SizedBox(width: 52, child: Icon(Icons.archive_outlined)),
+                                title: Text(l.t('archivedChats')),
+                                trailing: Text('$archivedCount', style: Theme.of(context).textTheme.bodySmall),
+                                onTap: () => setState(() => _showArchived = true),
+                              );
+                            }
+                            return _chatTile(shown[index - 2]);
+                          },
                         );
                       },
                     ),

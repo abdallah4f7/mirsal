@@ -11,6 +11,9 @@ import 'push.dart';
 SupabaseClient get db => Supabase.instance.client;
 
 /// Who sends in a group (Api.sendRules).
+/// One person's own choices for a chat.
+typedef ChatPrefs = ({DateTime? pinnedAt, bool muted, bool archived});
+
 typedef SendRules = ({bool ownersOnly, String? mainOwner, Map<String, ({bool owner, bool? canSend})> members});
 
 extension SendRulesOf on SendRules {
@@ -82,6 +85,25 @@ class Api {
     }
     return map;
   }
+
+  /// My own pin, mute and archive choices for each of my chats.
+  static Future<Map<String, ChatPrefs>> chatPrefs() async {
+    final rows = await db
+        .from('conversation_members')
+        .select('conversation_id, pinned_at, muted, archived')
+        .eq('user_id', myId);
+    return {
+      for (final r in rows)
+        r['conversation_id'] as String: (
+          pinnedAt: r['pinned_at'] == null ? null : DateTime.parse(r['pinned_at'] as String),
+          muted: r['muted'] as bool? ?? false,
+          archived: r['archived'] as bool? ?? false,
+        ),
+    };
+  }
+
+  static Future<void> setChatPrefs(String conversationId, {bool? pin, bool? mute, bool? archive}) =>
+      db.rpc('set_chat_prefs', params: {'conv': conversationId, 'pin': pin, 'mute': mute, 'archive': archive});
 
   static Future<String> openDm(String otherId) async =>
       await db.rpc('get_or_create_dm', params: {'other': otherId}) as String;
@@ -244,6 +266,21 @@ class Api {
       ..remove('reply')
       ..remove('edited'),
   );
+
+  /// Messages in one chat whose words contain [text], newest first.
+  static Future<List<Message>> searchMessages(String conversationId, String text) async {
+    // % and _ are wildcards to ilike: searched for as themselves.
+    final safe = text.replaceAllMapped(RegExp(r'[%_\\]'), (m) => '\\${m[0]}');
+    final rows = await db
+        .from('messages')
+        .select()
+        .eq('conversation_id', conversationId)
+        .inFilter('type', ['text', 'poll', 'file'])
+        .ilike('content', '%$safe%')
+        .order('created_at', ascending: false)
+        .limit(100);
+    return rows.map(Message.fromMap).toList();
+  }
 
   static Future<void> deleteMessage(String id) => db.from('messages').delete().eq('id', id);
 

@@ -1,10 +1,12 @@
 import 'package:flutter/material.dart';
+import 'package:hijri/hijri_calendar.dart';
 import 'package:intl/intl.dart';
 
 import '../l10n.dart';
 import '../services/api.dart';
 import '../services/emojis.dart';
 import '../services/games.dart';
+import '../services/settings.dart';
 
 void toast(BuildContext context, String text) {
   ScaffoldMessenger.of(context)
@@ -32,7 +34,20 @@ String formatChatDate(BuildContext context, DateTime t) {
   final today = DateTime(now.year, now.month, now.day);
   if (d == today) return formatTime(context, t);
   if (d == today.subtract(const Duration(days: 1))) return l.t('yesterday');
-  return DateFormat.yMd(Localizations.localeOf(context).languageCode).format(t);
+  return formatDate(context, t, short: true);
+}
+
+bool get _hijri => Settings.hijriNow;
+
+/// A day, in Hijri or Gregorian as the person chose: "13 رجب 1448 هـ" or
+/// "13 مارس 2016"; [short] gives "13/7/1448".
+String formatDate(BuildContext context, DateTime t, {bool short = false}) {
+  final lang = Localizations.localeOf(context).languageCode;
+  if (!_hijri) return (short ? DateFormat.yMd(lang) : DateFormat.yMMMMd(lang)).format(t);
+  HijriCalendar.language = lang == 'ar' ? 'ar' : 'en';
+  final h = HijriCalendar.fromDate(t);
+  if (short) return '${h.hDay}/${h.hMonth}/${h.hYear}';
+  return '${h.hDay} ${h.longMonthName} ${h.hYear} ${lang == 'ar' ? 'هـ' : 'AH'}';
 }
 
 String formatDuration(Duration d) {

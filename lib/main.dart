@@ -69,7 +69,7 @@ class ChatApp extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return ListenableBuilder(
-      listenable: Listenable.merge([Settings.theme, Settings.language]),
+      listenable: Listenable.merge([Settings.theme, Settings.language, Settings.hijri]),
       builder: (_, _) => MaterialApp(
         navigatorKey: navigatorKey,
         debugShowCheckedModeBanner: false,

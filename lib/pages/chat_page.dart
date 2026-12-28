@@ -33,6 +33,8 @@ import '../widgets/poll.dart';
 import '../widgets/report_sheet.dart';
 import '../widgets/share_sheet.dart';
 import '../widgets/sticker_panel.dart';
+import 'chat_search_page.dart';
+import 'gallery_page.dart';
 import 'group_info_page.dart';
 import 'user_page.dart';
 
@@ -156,6 +158,44 @@ class _ChatPageState extends State<ChatPage> {
   /// Photos and videos waiting over the typing box for Send.
   final List<XFile> _attached = [];
 
+  /// The chat list, and what it shows now (newest first, albums together).
+  final _listScroll = ScrollController();
+  List<List<Message>> _shown = const [];
+
+  /// A message found by search, briefly marked once scrolled to.
+  String? _jumpId;
+  final _jumpKey = GlobalKey();
+
+  Future<void> _search() async {
+    final m = await Navigator.of(context).push<Message>(
+      MaterialPageRoute(
+        builder: (_) => ChatSearchPage(conversationId: widget.conversationId, people: _members),
+      ),
+    );
+    if (m == null || !mounted) return;
+    final index = _shown.indexWhere((g) => g.any((x) => x.id == m.id));
+    if (index < 0) {
+      toast(context, L.of(context).t('noResults'));
+      return;
+    }
+    setState(() => _jumpId = m.id);
+    // Items far up aren't built yet: move toward it until it is, then bring it into view.
+    for (var tries = 0; tries < 40 && _jumpKey.currentContext == null; tries++) {
+      final pos = _listScroll.position;
+      final step = pos.viewportDimension * .8;
+      final next = (pos.pixels + step).clamp(0.0, pos.maxScrollExtent);
+      if (next == pos.pixels) break;
+      _listScroll.jumpTo(next);
+      await WidgetsBinding.instance.endOfFrame;
+    }
+    final target = _jumpKey.currentContext;
+    if (target != null && target.mounted) {
+      await Scrollable.ensureVisible(target, alignment: .5, duration: const Duration(milliseconds: 300));
+    }
+    await Future<void>.delayed(const Duration(milliseconds: 1600));
+    if (mounted) setState(() => _jumpId = null);
+  }
+
   void _attachFiles(Iterable<XFile> xs) {
     final have = _attached.map((x) => x.path).toSet();
     setState(() => _attached.addAll(xs.where((x) => have.add(x.path)).take(mostAttached - _attached.length)));
@@ -163,6 +203,13 @@ class _ChatPageState extends State<ChatPage> {
   }
 
   Future<void> _addMedia() async {
+    // On phones, the photos and videos inside Mirsal; elsewhere the system's picker.
+    if (!kIsWeb && (Platform.isAndroid || Platform.isIOS)) {
+      final picked = await Navigator.of(context)
+          .push<List<XFile>>(MaterialPageRoute(builder: (_) => GalleryPage(most: mostAttached - _attached.length)));
+      if (picked != null && picked.isNotEmpty && mounted) _attachFiles(picked);
+      return;
+    }
     final xs = await _picker.pickMultipleMedia(imageQuality: 80, maxWidth: 1920, maxHeight: 1920);
     if (xs.isNotEmpty && mounted) _attachFiles(xs);
   }
@@ -303,6 +350,7 @@ class _ChatPageState extends State<ChatPage> {
 
   @override
   void dispose() {
+    _listScroll.dispose();
     if (Push.openConversation == widget.conversationId) Push.openConversation = null;
     if (_deletes != null) db.removeChannel(_deletes!);
     if (_typingChannel != null) db.removeChannel(_typingChannel!);
@@ -1010,6 +1058,7 @@ class _ChatPageState extends State<ChatPage> {
                 ),
                 actions: [
                   if (!widget.isStatus) ...[
+                    IconButton(tooltip: l.t('searchChat'), icon: const Icon(Icons.search), onPressed: _search),
                     IconButton(
                       tooltip: l.t('videoCall'),
                       icon: const Icon(Icons.videocam_outlined),
@@ -1074,7 +1123,9 @@ class _ChatPageState extends State<ChatPage> {
                                 .map((e) => e.value)
                                 .toList();
                             final items = albums(msgs);
+                            _shown = items;
                             return ListView.builder(
+                              controller: _listScroll,
                               reverse: true,
                               padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
                               itemCount: items.length,
@@ -1086,36 +1137,44 @@ class _ChatPageState extends State<ChatPage> {
                                 final sameSender = !newDay && older.senderId == m.senderId;
                                 final mine = m.senderId == myId;
                                 final sender = _members[m.senderId];
-                                return Column(
-                                  children: [
-                                    if (newDay) _DateChip(date: m.createdAt),
-                                    MessageBubble(
-                                      key: ValueKey(m.id),
-                                      message: m,
-                                      mine: mine,
-                                      senderName: widget.isGroup && !mine && !sameSender ? sender?.displayName : null,
-                                      compact: sameSender,
-                                      reactions: reactions[m.id] ?? const [],
-                                      onReply: (m) => setState(() {
-                                        _replyTo = m;
-                                        if (_editing != null) _cancelEdit();
-                                      }),
-                                      onEdit: _startEdit,
-                                      onDelete: group.length > 1 ? (_) => group.forEach(_delete) : _delete,
-                                      album: group.length > 1 ? group.reversed.toList() : null,
-                                      canDeleteAny: _isOwner,
-                                      onSenderTap: sender == null ? null : () => _openProfile(sender),
-                                      onReact: (e) => _react(m, e, reactions[m.id] ?? const []),
-                                      receipt: mine && !widget.isStatus && msnap.hasData && m.type != 'call'
-                                          ? Peers.receipt(m.createdAt, others)
-                                          : null,
-                                      votes: votes[m.id] ?? const [],
-                                      people: _members,
-                                      onSelect: widget.isStatus ? null : () => _toggleSelect(m),
-                                      selecting: _selected.isNotEmpty,
-                                      selected: _selected.containsKey(m.id),
-                                    ),
-                                  ],
+                                final marked = group.any((x) => x.id == _jumpId);
+                                return AnimatedContainer(
+                                  key: marked ? _jumpKey : null,
+                                  duration: const Duration(milliseconds: 300),
+                                  color: marked
+                                      ? Theme.of(context).colorScheme.primary.withValues(alpha: .15)
+                                      : Colors.transparent,
+                                  child: Column(
+                                    children: [
+                                      if (newDay) _DateChip(date: m.createdAt),
+                                      MessageBubble(
+                                        key: ValueKey(m.id),
+                                        message: m,
+                                        mine: mine,
+                                        senderName: widget.isGroup && !mine && !sameSender ? sender?.displayName : null,
+                                        compact: sameSender,
+                                        reactions: reactions[m.id] ?? const [],
+                                        onReply: (m) => setState(() {
+                                          _replyTo = m;
+                                          if (_editing != null) _cancelEdit();
+                                        }),
+                                        onEdit: _startEdit,
+                                        onDelete: group.length > 1 ? (_) => group.forEach(_delete) : _delete,
+                                        album: group.length > 1 ? group.reversed.toList() : null,
+                                        canDeleteAny: _isOwner,
+                                        onSenderTap: sender == null ? null : () => _openProfile(sender),
+                                        onReact: (e) => _react(m, e, reactions[m.id] ?? const []),
+                                        receipt: mine && !widget.isStatus && msnap.hasData && m.type != 'call'
+                                            ? Peers.receipt(m.createdAt, others)
+                                            : null,
+                                        votes: votes[m.id] ?? const [],
+                                        people: _members,
+                                        onSelect: widget.isStatus ? null : () => _toggleSelect(m),
+                                        selecting: _selected.isNotEmpty,
+                                        selected: _selected.containsKey(m.id),
+                                      ),
+                                    ],
+                                  ),
                                 );
                               },
                             );
@@ -1518,7 +1577,7 @@ class _DateChip extends StatelessWidget {
         ? l.t('today')
         : DateUtils.isSameDay(date, now.subtract(const Duration(days: 1)))
         ? l.t('yesterday')
-        : formatChatDate(context, date);
+        : formatDate(context, date);
     return Padding(
       padding: const EdgeInsets.symmetric(vertical: 10),
       child: Container(

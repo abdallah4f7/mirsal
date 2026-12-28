@@ -228,28 +228,59 @@ class _CallPageState extends State<CallPage> with WidgetsBindingObserver {
   /// Long-press on someone: their profile, and removing them when allowed.
   Future<void> _personMenu(Profile p) async {
     final l = L.of(context);
+    final peer = s.peers[p.id];
     final choice = await showModalBottomSheet<String>(
       context: context,
       showDragHandle: true,
       builder: (c) => SafeArea(
-        child: Wrap(
-          children: [
-            ListTile(
-              leading: Avatar(name: p.displayName, url: p.avatarUrl, radius: 18),
-              title: Text(p.displayName, style: const TextStyle(fontWeight: FontWeight.w600)),
-            ),
-            ListTile(
-              leading: const Icon(Icons.person_outline),
-              title: Text(l.t('viewProfile')),
-              onTap: () => Navigator.pop(c, 'profile'),
-            ),
-            if (s.canRemove(p.id))
+        child: StatefulBuilder(
+          builder: (c, set) => Wrap(
+            children: [
               ListTile(
-                leading: Icon(Icons.person_remove_outlined, color: Theme.of(c).colorScheme.error),
-                title: Text(l.t('removeFromCall'), style: TextStyle(color: Theme.of(c).colorScheme.error)),
-                onTap: () => Navigator.pop(c, 'remove'),
+                leading: Avatar(name: p.displayName, url: p.avatarUrl, radius: 18),
+                title: Text(p.displayName, style: const TextStyle(fontWeight: FontWeight.w600)),
               ),
-          ],
+              // Only on this phone: the others still hear them as before.
+              if (peer != null) ...[
+                ListTile(
+                  leading: Icon(peer.mutedForMe ? Icons.volume_up_outlined : Icons.volume_off_outlined),
+                  title: Text(l.t(peer.mutedForMe ? 'unmuteForMe' : 'muteForMe')),
+                  onTap: () async {
+                    await peer.setHeard(muted: !peer.mutedForMe);
+                    set(() {});
+                  },
+                ),
+                if (!kIsWeb)
+                  ListTile(
+                    leading: const Icon(Icons.graphic_eq),
+                    title: Text(l.t('volume')),
+                    subtitle: Slider(
+                      value: peer.volume,
+                      max: 2,
+                      divisions: 20,
+                      label: '${(peer.volume * 100).round()}%',
+                      onChanged: peer.mutedForMe
+                          ? null
+                          : (v) {
+                              set(() => peer.volume = v);
+                              peer.setHeard(volume: v);
+                            },
+                    ),
+                  ),
+              ],
+              ListTile(
+                leading: const Icon(Icons.person_outline),
+                title: Text(l.t('viewProfile')),
+                onTap: () => Navigator.pop(c, 'profile'),
+              ),
+              if (s.canRemove(p.id))
+                ListTile(
+                  leading: Icon(Icons.person_remove_outlined, color: Theme.of(c).colorScheme.error),
+                  title: Text(l.t('removeFromCall'), style: TextStyle(color: Theme.of(c).colorScheme.error)),
+                  onTap: () => Navigator.pop(c, 'remove'),
+                ),
+            ],
+          ),
         ),
       ),
     );
