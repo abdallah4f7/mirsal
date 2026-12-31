@@ -802,6 +802,13 @@ class _ChatPageState extends State<ChatPage> {
 
   Future<void> _attach() async {
     final l = L.of(context);
+    // On phones: the panel with the camera and the newest photos right there.
+    if (!kIsWeb && (Platform.isAndroid || Platform.isIOS)) {
+      final pick = await showAttachSheet(context, most: mostAttached - _attached.length, poll: !widget.isStatus);
+      if (pick == null || !mounted) return;
+      if (pick.files.isNotEmpty) return _attachFiles(pick.files);
+      return _attachChoice(pick.action);
+    }
     final choice = await showModalBottomSheet<String>(
       context: context,
       showDragHandle: true,
@@ -838,6 +845,10 @@ class _ChatPageState extends State<ChatPage> {
         ),
       ),
     );
+    await _attachChoice(choice);
+  }
+
+  Future<void> _attachChoice(String? choice) async {
     switch (choice) {
       case 'gallery':
         await _addMedia();
